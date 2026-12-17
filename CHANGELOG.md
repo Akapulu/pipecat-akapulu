@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.24] - 2026-12-17
+
+- Treat an audio-socket drop with no WebSocket close frame (hangup / Modal
+  worker exit) as a normal close. Stop logging `akapulu avatar reader failed`
+  and `akapulu avatar closed` as ERROR for that case. A close frame with an
+  error code (for example 1011) still fails the reader.
+
 ## [0.1.23] - 2026-11-25
 
 - Package README: drop the Pipecat version-tested / requires line (`pyproject.toml`
