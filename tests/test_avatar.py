@@ -537,6 +537,46 @@ async def test_unexpected_audio_close_is_a_reader_error() -> None:
         raise RuntimeError(f"unexpected close logged {errors}")
 
 
+async def test_abrupt_audio_drop_is_not_a_reader_error() -> None:
+    """Hangup / Modal worker exit: TCP reset with no WebSocket close frame."""
+    from websockets.exceptions import ConnectionClosedError
+
+    tap = _tap("wss://example.invalid/live")
+    tap._audio = _ClosingAudio(ConnectionClosedError(None, None))
+    errors = []
+    handle = logger.add(lambda message: errors.append(str(message)), level="ERROR")
+    try:
+        await tap._read_audio()
+        if tap._reader_error is not None:
+            raise RuntimeError(f"abrupt drop was stored as {tap._reader_error!r}")
+        await tap._close()
+    finally:
+        logger.remove(handle)
+    if errors:
+        raise RuntimeError(f"abrupt drop logged {errors}")
+
+
+async def test_tail_abrupt_drop_is_not_an_error() -> None:
+    from websockets.exceptions import ConnectionClosedError
+
+    tap = _tap("wss://example.invalid/live")
+    tap._audio = _SendRaises(ConnectionClosedError(None, None))
+    tap._accept_audio = True
+    tap._in_bot_turn = True
+    tap._turn = 1
+    tap._tail_secs = 0
+    errors = []
+    handle = logger.add(lambda message: errors.append(str(message)), level="ERROR")
+    try:
+        await tap._lock_after_tail()
+    finally:
+        logger.remove(handle)
+    if errors:
+        raise RuntimeError(f"tail abrupt drop logged {errors}")
+    if tap._accept_audio or tap._in_bot_turn:
+        raise RuntimeError("tail abrupt drop left the utterance open")
+
+
 async def test_tts_stopped_still_schedules_the_tail() -> None:
     tap = _tap("wss://example.invalid/live")
     _mark_subscriber_ready(tap)

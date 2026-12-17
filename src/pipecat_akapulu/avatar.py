@@ -59,9 +59,22 @@ from pathlib import Path
 
 from loguru import logger
 from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosedOK
+from websockets.exceptions import ConnectionClosed, ConnectionClosedOK
 
 from pipecat.audio.utils import create_stream_resampler, is_silence
+
+
+def _audio_socket_closed_cleanly(exc: ConnectionClosed) -> bool:
+    """True for a normal close, or a peer drop with no WebSocket close frame.
+
+    Hangup kills the Modal avatar worker and resets the TCP socket. That shows
+    up as ConnectionClosedError with rcvd is None ("no close frame received or
+    sent"). A close frame with an error code (for example 1011) is still a
+    real reader failure.
+    """
+    if isinstance(exc, ConnectionClosedOK):
+        return True
+    return exc.rcvd is None
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor, FrameProcessorSetup
 from pipecat.processors.frameworks.rtvi import RTVIServerMessageFrame
 from pipecat.frames.frames import (
@@ -659,7 +672,9 @@ class AkapuluAvatar(FrameProcessor):
         try:
             await self._send_speaking("bot", "stopped")
             await self._idle_event.wait()
-        except ConnectionClosedOK:
+        except ConnectionClosed as exc:
+            if not _audio_socket_closed_cleanly(exc):
+                raise
             if not self._closed:
                 logger.info("akapulu avatar audio socket closed")
             if self._in_bot_turn:
@@ -742,10 +757,12 @@ class AkapuluAvatar(FrameProcessor):
                 raise RuntimeError("akapulu avatar audio socket received playback bytes")
         except asyncio.CancelledError:
             raise
-        except ConnectionClosedOK:
-            if not self._closed:
-                logger.info("akapulu avatar audio socket closed")
-            return
+        except ConnectionClosed as exc:
+            if _audio_socket_closed_cleanly(exc):
+                if not self._closed:
+                    logger.info("akapulu avatar audio socket closed")
+                return
+            self._fail_reader(exc)
         except Exception as exc:
             self._fail_reader(exc)
 
